@@ -145,7 +145,14 @@ class OrbSub():
             if det_data.binDataError:
                 self.orbErrMes += det_data.binDataErrMes
                 isValid = False
-            det_data.calc_background(self.opts.offset)
+            try:
+                det_data.calc_background(self.opts.offset)
+            except Exception as exc:
+                self.orbErrMes += (
+                    '*** Detector %s: background calculation failed: %s\n'
+                    % (det, exc))
+                isValid = False
+                continue
             det_dic = {det:det_data}
             data.update(det_dic)
         self.data = data

@@ -1,69 +1,189 @@
-
+# GBM Orbital Subtraction Tool (OSV)
 
 [![DOI](https://zenodo.org/badge/736409431.svg)](https://doi.org/10.5281/zenodo.17831670)
 
+Estimate the background of Fermi/GBM data with the orbital-subtraction
+technique, and inspect the light curve and spectrum in a Tkinter GUI.
 
+The GUI uses **Tkinter** (bundled with Python) and matplotlib's Tk backend.
+There is no wxPython, GTK3 or compiler requirement.
 
-Tested for Windows 11 and Ubuntu 22.04<br>
-Python 3.11.7 (in case `conda create -n "myenv" python=3.11.7`)<br>
-Requires:<br>
-matplotlib (tested 3.8.2)<br>
-astropy (tested 6.0.0)<br>
-numpy (tested 1.25.2)<br>
-argparse (tested 1.25.2) (included in Python standard lib) <br>
-configobj (tested 5.0.8)<br>
-wxPython (tested 4.2.1)<br>
+## Install
 
-To quickly install all the pakcages, run within the project directory :
+```bash
+python -m pip install -e .
+```
 
-`python -m pip install -r requirements.txt`
+That installs the dependencies (`numpy`, `matplotlib`, `astropy`, `configobj`)
+and the `osv` command. For development and tests:
 
-wxPython in particular requires gtk3 so install that if it gives you errors :
+```bash
+python -m pip install -e ".[test]"
+```
 
-`sudo apt-get install libgtk-3-dev` (Linux)
+Tkinter is part of Python on Windows/macOS. On Debian/Ubuntu:
 
-Within the directory run :
+```bash
+sudo apt install python3-tk
+```
 
-`python osv.py`
+Python 3.11 or newer is required.
 
-To run the GUI. <br>
+## Run
 
-If you want to run osv.py from any location (Linux) :
+```bash
+python osv.py
+```
 
-Create an alias of the command
-`alias osv="python /<dir_of_osv>/osv.py"`<br>
-Update bash or restart the terminal 
-`source ~/.bash_profile`<br>
-You should be able to run osv in any directory
-`osv`<br>
+or, after installing, simply:
 
-In general the possible commands are :
+```bash
+osv
+```
 
-`python osv.py doconfig`
+The start-up window asks for the time centre (Fermi MET or a UT date that can
+be converted), the data directory, CSPEC/CTIME, the background orbit offsets,
+the detectors and - optionally - the source RA/Dec. The analysis runs in a
+background thread with a live log.
 
-This lets you set a default directory and some other default values, so you don't have to input the everytime (for example the data directory)
+The main window shows the light curve and the spectrum of the current
+detector and a sidebar with:
 
-`python osv.py getdata`
+| Section | Actions |
+|---|---|
+| Detector | drop-down list, `< Prev` / `Next >`, `Ctrl+Left/Right` |
+| Selections | *Select region* (click edges on either plot, then click outside / right-click / Enter), *Clear*, *Save...*, *Load...* |
+| Display | separate pre/post backgrounds, background-subtracted light curve, residuals, detector angles, pointing, log counts axis |
+| Rebin | arbitrary bin width in seconds, native bins |
+| Export | PHAII, PHA, ASCII light curve, occultation intervals |
 
-This is mainly used in the download script, but you can use it manually to download specific data 
+`Ctrl+S` saves selections, `Ctrl+O` loads them, `Ctrl+N` reopens the options
+window, `Ctrl+L` shows the log and `Ctrl+Q` quits.
 
-`python osv.py checkdeps` 
+Selections are stored as `.lu` pickle files and are compatible with the old
+wxPython GUI.
 
-Checks your dependencies
+## Command line
 
-`python osv.py checkvers`
+```bash
+python osv.py ver
+python osv.py convert "2023-05-15 14:30:22.5"
+python osv.py getdata 261209 --poshist --cspec --dets b0
+python osv.py doconfig
+python osv.py getconfig
+python osv.py checkdeps
+python osv.py checkvers
+```
 
-Checks the package versions of the modules above you have installed (good to verify reproducibility)
+Command line data options start the analysis directly:
 
-`python osv.py getconfig`
+```bash
+python osv.py 705853822.5 --coords 100.0 20.0 --offsets 30 31
+```
 
-Prints out the current config file (not elegant at the moment) but it allows you to double check configurations without having to rerun "doconfig"
+`python osv.py --help` lists the data options.
 
-`python osv.py ver` 
+## Data layout
 
-Check osv.py version 
+```
+<data_dir>/
+    261207/
+        glg_cspec_b0_261207_v00.pha
+        glg_poshist_all_261207_v00.fit
+    ...
+```
 
-If you use my updated code, kindly it cite as
+Missing days are reported by name; the dialog can write a `download.py` that
+fetches exactly the missing files and re-runs `osv.py getdata`:
+
+```bash
+python download.py
+```
+
+The files are downloaded from HEASARC with FTPS.
+
+## Project layout
+
+```
+osv.py                  thin launcher (GUI + command line)
+osv_gui/                the GUI package
+    analysis.py         file search / orbital subtraction (no GUI, thread-safe)
+    options.py          start-up options window
+    main_window.py      detector browser, plots and sidebar
+    plotting.py         plotting mixin used by the main window
+    selection.py        region selection and .lu handling
+    extra_plots.py      angles / pointing / background-subtracted LC / residuals
+    exports.py          PHAII / PHA / ASCII / occultation writers
+    progress.py         background analysis window
+    app.py              application shell and window switching
+    widgets.py          figure window and scrollable container
+    theme.py            colours, fonts, detector tables, ttk style
+    logging_utils.py    text log and log window
+    cli.py              command line front-end
+lib/                    scientific code (unchanged): orbsub, fitsUtil, util, ftp
+tests/                  pytest suite
+proposed/              archived wxPython GUI
+```
+
+## Tests
+
+```bash
+python -m pytest
+```
+
+The suite builds synthetic GBM spectra (no data download needed) and checks
+the analysis pipeline, options validation, plotting, selections, `.lu`
+handling, ASCII export, the CLI and the download-script generator. Tests that
+create Tk windows are marked `gui`:
+
+```bash
+python -m pytest -m "not gui"      # no display required
+```
+
+On a headless Linux machine run the full suite under a virtual display:
+
+```bash
+xvfb-run -a python -m pytest
+```
+
+A GitHub Actions workflow (`.github/workflows/tests.yml`) runs the suite on
+Ubuntu, Windows and macOS with Python 3.11 and 3.13.
+
+## Notes and differences from the archived wx GUI
+
+* `opts.check()` is called once. The wx version called it again inside
+  `OrbSub.find_files()`, which shifted `tRange` by a bin or two
+  (`-100..500` became `-92.16..495.62`); the values you enter are used as-is
+  after a single quantisation.
+* Detectors are listed in physical order (NaI 0 ... NaI B, BGO 0, BGO 1) and
+  the window opens on the first NaI detector.
+* `convert` works (in the old script `if "ver" in command` also matched
+  `convert`).
+* Long operations run in a worker thread and the window stays responsive.
+* Background estimation failures now name the detector and the region that
+  had no data instead of crashing with an undefined variable.
+
+## Troubleshooting
+
+**PHA/PHAII export fails with `module 'numpy' has no attribute 'in1d'`** -
+astropy 6.x is too old for a recent numpy. Upgrade astropy:
+
+```bash
+python -m pip install -U astropy
+```
+
+`python osv.py checkdeps` reports this. The ASCII light-curve export does not
+need astropy and works regardless.
+
+**`No module named tkinter`** - install `python3-tk` (Linux) or use the
+python.org Windows/macOS installer.
+
+**"Data directory not found"** - the options window shows absolute paths;
+use **Browse...** if unsure.
+
+## Citation
+
+If you use this code, please cite:
 
 ```bibtex
 @misc{DeSantis_OSV,
@@ -76,23 +196,17 @@ If you use my updated code, kindly it cite as
 }
 ```
 
-Also acknowledge the original developers of the original version of the code
+Also acknowledge the original developers of the original version:
+
 ```bibtex
 @ARTICLE{2011arXiv1111.3779F,
        author = {{Fitzpatrick}, Gerard and {Connaughton}, Valerie and {McBreen}, Sheila and {Tierney}, Dave},
         title = "{Uncovering low-level Fermi/GBM emission using orbital background subtraction}",
       journal = {arXiv e-prints},
-     keywords = {Astrophysics - High Energy Astrophysical Phenomena, Astrophysics - Instrumentation and Methods for Astrophysics},
          year = 2011,
         month = nov,
           eid = {arXiv:1111.3779},
-        pages = {arXiv:1111.3779},
           doi = {10.48550/arXiv.1111.3779},
-archivePrefix = {arXiv},
-       eprint = {1111.3779},
- primaryClass = {astro-ph.HE},
        adsurl = {https://ui.adsabs.harvard.edu/abs/2011arXiv1111.3779F},
-      adsnote = {Provided by the SAO/NASA Astrophysics Data System}
 }
 ```
-
