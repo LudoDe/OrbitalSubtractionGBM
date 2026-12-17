@@ -1,0 +1,188 @@
+"""Data search, orbital subtraction and download-script generation.
+
+Everything in this module is GUI-free so it can run in a worker thread.
+"""
+from __future__ import annotations
+
+import traceback
+from dataclasses import dataclass
+from pathlib import Path
+
+from lib.orbsub import OrbSub
+
+
+@dataclass
+class AnalysisResult:
+    status: str          # ok | missing | period | gti | occ | orbsub | error
+    orbsub: object = None
+    message: str = ""
+
+
+def run_analysis(opts, log):
+    """Run the whole pipeline, turning unexpected failures into a result."""
+    try:
+        return _run_analysis(opts, log)
+    except Exception as exc:
+        log.update("Unexpected error in the analysis:\n"
+                   + traceback.format_exc())
+        return AnalysisResult("error", None, f"{type(exc).__name__}: {exc}")
+
+
+def _run_analysis(opts, log):
+    """Search for files, compute geometry and perform the subtraction."""
+    log.update(str(opts))
+
+    orbsub = OrbSub(opts)
+    orbsub.find_files()
+
+    if getattr(orbsub.files, "error", False):
+        return AnalysisResult("missing", orbsub,
+                              orbsub.files.errMes or "Data files are missing.")
+
+    log.update(str(orbsub.files))
+
+    if opts.reCalcOrbit:
+        if not orbsub.calc_period():
+            return AnalysisResult("period", orbsub,
+                                  orbsub.perErrMes or
+                                  "Could not recalculate the orbital period.")
+        log.update(orbsub.perMes)
+
+    if opts.doGeom:
+        if not orbsub.get_gti():
+            return AnalysisResult("gti", orbsub,
+                                  orbsub.gtiErrMes or
+                                  "Could not calculate the good time intervals.")
+        log.update(orbsub.gtiMes)
+
+        if not orbsub.get_steps():
+            return AnalysisResult("occ", orbsub,
+                                  orbsub.occErrMes or
+                                  "Could not calculate the occultation steps.")
+        log.update(orbsub.occMes)
+
+    if not orbsub.do_orbsub():
+        return AnalysisResult("orbsub", orbsub,
+                              orbsub.orbErrMes or
+                              "The orbital subtraction failed.")
+
+    for det, data in getattr(orbsub, "data", {}).items():
+        background = getattr(data, "background", None)
+        if not background or "all" not in background:
+            return AnalysisResult(
+                "orbsub", orbsub,
+                f"The background estimate for detector {det} is missing.")
+
+    log.update("Orbital subtraction finished successfully.")
+    return AnalysisResult("ok", orbsub)
+
+
+def format_missing(files, data_dir, spec_type):
+    """Human friendly description of the files that could not be found."""
+    lines = ["The daily GBM files needed for this analysis were not found in:",
+             f"    {data_dir}", ""]
+    missing = getattr(files, "missingFiles", None) or {}
+    missing_days = missing.get("pos") or []
+    if missing_days:
+        lines.append("Missing poshist files for day(s):")
+        lines.append("    " + ", ".join(missing_days))
+        lines.append("")
+
+    key = "ctime" if str(spec_type).lower() == "ctime" else "cspec"
+    det_map = missing.get(key) or {}
+    rows = [(day, dets) for day, dets in det_map.items() if dets]
+    if rows:
+        lines.append(f"Missing {key.upper()} files for:")
+        for day, dets in sorted(rows):
+            lines.append(f"    {day}: {', '.join(dets)}")
+        lines.append("")
+
+    lines.append("Daily files can be downloaded from HEASARC:")
+    lines.append("    https://heasarc.gsfc.nasa.gov/FTP/fermi/data/gbm/daily/")
+    return "\n".join(lines)
+
+
+def create_download_script(files, spec_type, data_dir, entry_script,
+                           path=None):
+    """Write a small Python script that downloads the missing daily files.
+
+    Unlike the helper in ``lib.ftp.ftp`` the generated script calls *this*
+    program (``osv.py``) instead of the old wxPython entry point, so it works
+    in a Python environment where wxPython is not installed.
+    """
+    missing = getattr(files, "missingFiles", None) or {}
+    key = "ctime" if str(spec_type).lower() == "ctime" else "cspec"
+    pos_days = [str(day) for day in (missing.get("pos") or [])]
+    det_map = missing.get(key) or {}
+    days = sorted(set(pos_days) | {str(day) for day in det_map})
+
+    jobs = []
+    for day in days:
+        arguments = []
+        if day in pos_days:
+            arguments.append("--poshist")
+        dets = [str(det) for det in (det_map.get(day) or [])]
+        if dets:
+            arguments.append(f"--{key}")
+            arguments.extend(["--dets", *dets])
+        if arguments:
+            jobs.append((day, arguments))
+
+    lines = [
+        "#!/usr/bin/env python3",
+        '"""Download the Fermi/GBM daily files needed by OSV.',
+        "",
+        "Generated by osv.py.  Run it with the same Python:",
+        '    python "download.py"',
+        '"""',
+        "",
+        "import subprocess",
+        "import sys",
+        "from pathlib import Path",
+        "",
+        f"ENTRY_SCRIPT = Path({str(entry_script)!r})",
+        f"DATA_DIR = Path({str(data_dir)!r})",
+        "",
+        "JOBS = [",
+    ]
+    for day, arguments in jobs:
+        lines.append(f"    ({day!r}, {arguments!r}),")
+    lines += [
+        "]",
+        "",
+        "",
+        "def main():",
+        "    DATA_DIR.mkdir(parents=True, exist_ok=True)",
+        "    failures = 0",
+        "    for day, extra in JOBS:",
+        "        day_dir = DATA_DIR / day",
+        "        day_dir.mkdir(parents=True, exist_ok=True)",
+        '        cmd = [sys.executable, str(ENTRY_SCRIPT), "getdata", day, *extra]',
+        '        print("Running:", " ".join(cmd), flush=True)',
+        "        result = subprocess.run(cmd, cwd=day_dir)",
+        "        if result.returncode:",
+        "            failures += 1",
+        "            print(f\"Day {day} failed with exit code {result.returncode}\",",
+        '                  flush=True)',
+        "",
+        "    if failures:",
+        '        print(f"{failures} of {len(JOBS)} day(s) failed to download")',
+        "        return 1",
+        '    print("All files downloaded successfully")',
+        "    return 0",
+        "",
+        "",
+        'if __name__ == "__main__":',
+        "    sys.exit(main())",
+        "",
+    ]
+
+    destination = Path(path) if path is not None else Path("download.py")
+    destination.write_text("\n".join(lines), encoding="utf-8")
+    return destination.resolve()
+
+
+
+# --------------------------------------------------------------------------
+# Reusable windows
+# --------------------------------------------------------------------------

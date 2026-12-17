@@ -481,7 +481,12 @@ class Pha_data:
                     bkg += data[index][1]
                     bkgErr += data[index][3]**2
                 n += 1
-            
+
+            if n == 0:
+                raise ValueError(
+                    "no data in any %s-orbit background region for detector %s"
+                    % (j, self.detector))
+
             # We have summed the counts and background (in quadrature)
             # Now we divide by the contributing to get the average 
             bkg = bkg/(1.0*n)

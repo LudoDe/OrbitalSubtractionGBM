@@ -1,5 +1,9 @@
-astropy==6.0.0
-configobj==5.0.8
-matplotlib==3.8.2
-numpy==1.25.2
-wxPython==4.2.1
+# The project metadata lives in pyproject.toml; install with:
+#     python -m pip install -e .
+#
+# These pins are only a convenience for environments that cannot use pip's
+# resolver directly.
+numpy>=1.24,<3
+matplotlib>=3.6,<4
+astropy>=7
+configobj>=5.0
