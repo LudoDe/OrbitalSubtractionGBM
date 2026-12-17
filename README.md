@@ -102,29 +102,6 @@ python download.py
 
 The files are downloaded from HEASARC with FTPS.
 
-## Project layout
-
-```
-osv.py                  thin launcher (GUI + command line)
-osv_gui/                the GUI package
-    analysis.py         file search / orbital subtraction (no GUI, thread-safe)
-    options.py          start-up options window
-    main_window.py      detector browser, plots and sidebar
-    plotting.py         plotting mixin used by the main window
-    selection.py        region selection and .lu handling
-    extra_plots.py      angles / pointing / background-subtracted LC / residuals
-    exports.py          PHAII / PHA / ASCII / occultation writers
-    progress.py         background analysis window
-    app.py              application shell and window switching
-    widgets.py          figure window and scrollable container
-    theme.py            colours, fonts, detector tables, ttk style
-    logging_utils.py    text log and log window
-    cli.py              command line front-end
-lib/                    scientific code (unchanged): orbsub, fitsUtil, util, ftp
-tests/                  pytest suite
-proposed/              archived wxPython GUI
-```
-
 ## Tests
 
 ```bash
@@ -149,38 +126,6 @@ xvfb-run -a python -m pytest
 A GitHub Actions workflow (`.github/workflows/tests.yml`) runs the suite on
 Ubuntu, Windows and macOS with Python 3.11 and 3.13.
 
-## Notes and differences from the archived wx GUI
-
-* `opts.check()` is called once. The wx version called it again inside
-  `OrbSub.find_files()`, which shifted `tRange` by a bin or two
-  (`-100..500` became `-92.16..495.62`); the values you enter are used as-is
-  after a single quantisation.
-* Detectors are listed in physical order (NaI 0 ... NaI B, BGO 0, BGO 1) and
-  the window opens on the first NaI detector.
-* `convert` works (in the old script `if "ver" in command` also matched
-  `convert`).
-* Long operations run in a worker thread and the window stays responsive.
-* Background estimation failures now name the detector and the region that
-  had no data instead of crashing with an undefined variable.
-
-## Troubleshooting
-
-**PHA/PHAII export fails with `module 'numpy' has no attribute 'in1d'`** -
-astropy 6.x is too old for a recent numpy. Upgrade astropy:
-
-```bash
-python -m pip install -U astropy
-```
-
-`python osv.py checkdeps` reports this. The ASCII light-curve export does not
-need astropy and works regardless.
-
-**`No module named tkinter`** - install `python3-tk` (Linux) or use the
-python.org Windows/macOS installer.
-
-**"Data directory not found"** - the options window shows absolute paths;
-use **Browse...** if unsure.
-
 ## Citation
 
 If you use this code, please cite:
@@ -196,7 +141,7 @@ If you use this code, please cite:
 }
 ```
 
-Also acknowledge the original developers of the original version:
+Also acknowledge the developers of the original version:
 
 ```bibtex
 @ARTICLE{2011arXiv1111.3779F,
